@@ -133,6 +133,11 @@ architecture rtl of axi4stream_cbor_dp_transactor is
     run_val       : std_ulogic;
     is_read       : boolean;
     is_bitbang    : boolean;
+    -- DP reg 3 write (TARGETSEL): per ADIv5.2 multidrop, no SW-DP drives the
+    -- ack for this write, so it must always complete regardless of the
+    -- (meaningless) ack sampled back, and must never cancel the rest of the
+    -- command array.
+    blind_write   : boolean;
 
     par_in        : std_ulogic;
     par_out       : std_ulogic;
@@ -284,6 +289,7 @@ architecture rtl of axi4stream_cbor_dp_transactor is
         rin.par_in        <= '0';
         rin.par_out       <= '0';
         rin.cmd_cancelled <= false;
+        rin.blind_write   <= false;
 
       when ST_ARRAY_GET =>
         rin.cmd_cancelled <= false;
@@ -405,12 +411,13 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           if r.inside_cmd then
             if 0 <= r.tag and r.tag < 8 then
               rin.is_read <= false;
+              rin.blind_write <= r.tag = 3;
               if r.tag < 4 then
                 rin.cmd <= swd_cmd(reg => r.tag, ap => false, read => false);
               else
                 rin.cmd <= swd_cmd(reg => r.tag - 4, ap => true, read => false);
               end if;
-              
+
               rin.word_count <= nsl_data.cbor.arg_int(r.parser)/4;
               rin.word_total <= nsl_data.cbor.arg_int(r.parser)/4;
               
@@ -525,7 +532,7 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           if r.cycle_count /= 0 then
             rin.cycle_count <= r.cycle_count - 1;
           else
-            if (to_x01(swd_i.dio) & r.ack(2 downto 1)) = err_ok_c then
+            if (to_x01(swd_i.dio) & r.ack(2 downto 1)) = err_ok_c or r.blind_write then
               if r.is_read then
                 rin.cycle_count <= 31;
                 rin.state <= ST_RSP_BSTR_HDR_PREP;
